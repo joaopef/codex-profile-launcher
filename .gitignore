@@ -1,0 +1,5 @@
+/dist/
+/.codex/
+auth.json
+*.log
+*.sqlite*
