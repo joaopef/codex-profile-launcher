@@ -27,8 +27,14 @@ $icon = Join-Path $app 'CodexLauncher.ico'
     ('/reference:' + $automation) ('/win32icon:' + $icon) ('/out:' + $launch) $bootstrap
 if ($LASTEXITCODE -ne 0) { throw 'The launcher executable did not compile.' }
 
+$iconHelper = Join-Path $packageApp 'BusinessIcon.exe'
+$businessIcon = Join-Path $app 'Business.ico'
+& $compiler /nologo /target:winexe /optimize+ /codepage:65001 ('/win32icon:' + $businessIcon) `
+    ('/out:' + $iconHelper) (Join-Path $app 'BusinessIcon.cs')
+if ($LASTEXITCODE -ne 0) { throw 'The Business icon helper did not compile.' }
+
 $runtime = @('Codex-Launcher.ps1', 'Codex.ChatTransfer.psm1', 'Codex.Pilot.psm1', 'Codex.StorePackage.psm1',
-    'CodexHistorySqlite.cs', 'CodexLauncher.ico', 'Invoke-CodexPilot.ps1', 'QuietProcess.cs', 'Show-ChatTransfer.ps1')
+    'CodexHistorySqlite.cs', 'CodexLauncher.ico', 'Business.ico', 'Invoke-CodexPilot.ps1', 'QuietProcess.cs', 'Show-ChatTransfer.ps1')
 foreach ($name in $runtime) { Copy-Item -LiteralPath (Join-Path $app $name) -Destination (Join-Path $packageApp $name) -Force }
 foreach ($name in @('README.md', 'LICENSE')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $package $name) -Force }
 $archive = Join-Path $dist 'Codex-Profile-Launcher-Windows.zip'

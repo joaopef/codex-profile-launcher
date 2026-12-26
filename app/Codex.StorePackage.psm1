@@ -144,8 +144,17 @@ function Resolve-CodexStorePackageFromCandidates {
         }
     }
 
+    # Use the package-specific execution alias so Windows supplies the Store identity.
+    $aliasPath = $null
+    $aliasNode = $apps[0].SelectSingleNode("./*[local-name()='Extensions']/*[@Category='windows.appExecutionAlias']/*[local-name()='AppExecutionAlias']/*[local-name()='ExecutionAlias' and @Alias='chatgpt-desktop.exe']")
+    if ($null -ne $aliasNode) {
+        $localRoot = [Environment]::GetFolderPath('LocalApplicationData')
+        $aliasPath = Join-Path $localRoot ('Microsoft\WindowsApps\' + $package.FamilyName + '\chatgpt-desktop.exe')
+    }
+
     [pscustomobject]@{
         Path = $exePath
+        ExecutionAlias = $aliasPath
         Root = $root
         Version = $package.Version
         FamilyName = $package.FamilyName

@@ -12,11 +12,32 @@ namespace CodexProfileLauncher
     {
         private const uint StartfUseStdHandles = 0x100;
         private const uint CreateUnicodeEnvironment = 0x400;
+        private const uint CreateSuspended = 0x4;
         private const uint ExtendedStartupInfoPresent = 0x80000;
         private const uint CreateNoWindow = 0x08000000;
         private static readonly IntPtr HandleListAttribute = new IntPtr(0x20002);
 
+        public static bool HasAppIdentity(Process process, string expectedAppId)
+        {
+            return HasAppIdentity(process.Handle, expectedAppId);
+        }
+
+        private static bool HasAppIdentity(IntPtr process, string expectedAppId)
+        {
+            var appId = new StringBuilder(512);
+            int length = appId.Capacity;
+            int result = GetApplicationUserModelId(process, ref length, appId);
+            if (result == 15700 || result == 15703) return false; // No package or application identity.
+            if (result != 0) throw new Win32Exception(result);
+            return string.Equals(appId.ToString(), expectedAppId, StringComparison.OrdinalIgnoreCase);
+        }
+
         public static Process Start(ProcessStartInfo launch)
+        {
+            return Start(launch, null, null);
+        }
+
+        public static Process Start(ProcessStartInfo launch, string expectedAppId, string expectedExecutable)
         {
             var security = new SecurityAttributes();
             security.Size = Marshal.SizeOf(typeof(SecurityAttributes));
@@ -24,11 +45,11 @@ namespace CodexProfileLauncher
             using (var sink = CreateFile("NUL", 0xC0000000, 3, ref security, 3, 0, IntPtr.Zero))
             {
                 if (sink.IsInvalid) throw new Win32Exception();
-                return StartWithSink(launch, sink.DangerousGetHandle());
+                return StartWithSink(launch, sink.DangerousGetHandle(), expectedAppId, expectedExecutable);
             }
         }
 
-        private static Process StartWithSink(ProcessStartInfo launch, IntPtr sink)
+        private static Process StartWithSink(ProcessStartInfo launch, IntPtr sink, string expectedAppId, string expectedExecutable)
         {
             IntPtr listSize = IntPtr.Zero;
             InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref listSize);
@@ -58,18 +79,39 @@ namespace CodexProfileLauncher
                 environment = BuildEnvironment(launch, out environmentBytes);
                 var command = new StringBuilder("\"" + launch.FileName + "\" " + launch.Arguments);
                 uint flags = CreateUnicodeEnvironment | ExtendedStartupInfoPresent;
+                bool verifyIdentity = !string.IsNullOrEmpty(expectedAppId);
+                if (verifyIdentity) flags |= CreateSuspended;
                 if (launch.CreateNoWindow) flags |= CreateNoWindow;
                 ProcessInformation process;
                 if (!CreateProcess(launch.FileName, command, IntPtr.Zero, IntPtr.Zero, true,
                     flags, environment, launch.WorkingDirectory, ref startup, out process))
                     throw new Win32Exception();
 
+                Process tracked = null;
                 try
                 {
-                    var tracked = Process.GetProcessById(process.ProcessId);
+                    tracked = Process.GetProcessById(process.ProcessId);
                     // Cache a managed handle before releasing the original process handle.
                     if (tracked.Handle == IntPtr.Zero) throw new Win32Exception();
+                    if (verifyIdentity)
+                    {
+                        // Validate the Store alias before the new process can access profile data.
+                        var image = new StringBuilder(32768);
+                        int size = image.Capacity;
+                        if (!QueryFullProcessImageName(process.Process, 0, image, ref size))
+                            throw new Win32Exception();
+                        if (!string.Equals(image.ToString(), expectedExecutable, StringComparison.OrdinalIgnoreCase)
+                            || !HasAppIdentity(process.Process, expectedAppId))
+                            throw new InvalidOperationException("O Windows não confirmou a identidade da aplicação ChatGPT.");
+                        if (ResumeThread(process.Thread) == uint.MaxValue) throw new Win32Exception();
+                    }
                     return tracked;
+                }
+                catch
+                {
+                    if (verifyIdentity) TerminateProcess(process.Process, 1);
+                    if (tracked != null) tracked.Dispose();
+                    throw;
                 }
                 finally
                 {
@@ -158,5 +200,17 @@ namespace CodexProfileLauncher
 
         [DllImport("kernel32.dll")]
         private static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int GetApplicationUserModelId(IntPtr process, ref int length, StringBuilder appId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder image, ref int size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint ResumeThread(IntPtr thread);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool TerminateProcess(IntPtr process, uint exitCode);
     }
 }

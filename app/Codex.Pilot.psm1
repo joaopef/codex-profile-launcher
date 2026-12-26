@@ -83,11 +83,25 @@ function New-CodexPilotStartInfo {
     $startInfo
 }
 
-function Start-CodexPilotProcess {
-    param([Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$Launch)
-
+function Initialize-ProcessApi {
     if (-not ('CodexProfileLauncher.QuietProcess' -as [type])) {
         Add-Type -Path (Join-Path $PSScriptRoot 'QuietProcess.cs')
+    }
+}
+
+function Test-CodexAppIdentity {
+    param([Parameter(Mandatory)][Diagnostics.Process]$Process, [Parameter(Mandatory)][string]$AppId)
+
+    Initialize-ProcessApi
+    [CodexProfileLauncher.QuietProcess]::HasAppIdentity($Process, $AppId)
+}
+
+function Start-CodexPilotProcess {
+    param([Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$Launch, $Package)
+
+    Initialize-ProcessApi
+    if ($null -ne $Package) {
+        return [CodexProfileLauncher.QuietProcess]::Start($Launch, $Package.AppId, $Package.Path)
     }
     [CodexProfileLauncher.QuietProcess]::Start($Launch)
 }
@@ -114,4 +128,4 @@ function Wait-CodexPilotWindow {
     }
 }
 
-Export-ModuleMember -Function Initialize-CodexPilotProfile, New-CodexPilotStartInfo, Start-CodexPilotProcess, Wait-CodexPilotWindow
+Export-ModuleMember -Function Initialize-CodexPilotProfile, New-CodexPilotStartInfo, Start-CodexPilotProcess, Wait-CodexPilotWindow, Test-CodexAppIdentity

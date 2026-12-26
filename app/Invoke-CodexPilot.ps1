@@ -20,12 +20,13 @@ function Get-TrackedProcess([string]$StatePath, [string]$ExpectedExecutable) {
     $process
 }
 
-function Get-ProfileStatus($Profile, [string]$ExpectedExecutable) {
-    $tracked = Get-TrackedProcess -StatePath (Join-Path $Profile.Root 'process.json') -ExpectedExecutable $ExpectedExecutable
+function Get-ProfileStatus($Profile, $Package) {
+    $tracked = Get-TrackedProcess -StatePath (Join-Path $Profile.Root 'process.json') -ExpectedExecutable $Package.Path
     $codeFiles = @(Get-ChildItem -LiteralPath $Profile.CodexHome -Force -ErrorAction SilentlyContinue)
     $webFiles = @(Get-ChildItem -LiteralPath $Profile.WebData -Force -ErrorAction SilentlyContinue)
     [pscustomobject]@{
         ProcessId = $(if ($tracked) { $tracked.Id })
+        StoreIdentity = $(if ($tracked) { Test-CodexAppIdentity -Process $tracked -AppId $Package.AppId })
         WindowObserved = ($null -ne $tracked -and $tracked.MainWindowHandle -ne [IntPtr]::Zero)
         CodexEntries = $codeFiles.Count
         ElectronEntries = $webFiles.Count
@@ -43,6 +44,27 @@ function Write-PilotEvent([string]$LogPath, [string]$Event, [int]$ProcessId, [st
         exitCode = $ExitCode
     }
     Add-Content -LiteralPath $LogPath -Value ($entry | ConvertTo-Json -Compress) -Encoding UTF8
+}
+
+function Start-BusinessIcon([Diagnostics.Process]$Process) {
+    $helper = Join-Path $PSScriptRoot 'BusinessIcon.exe'
+    if (-not [IO.File]::Exists($helper) -or -not [IO.File]::Exists((Join-Path $PSScriptRoot 'Business.ico'))) { return }
+    try {
+        $info = [Diagnostics.ProcessStartInfo]::new()
+        $info.FileName = $helper
+        $info.WorkingDirectory = $PSScriptRoot
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.Arguments = '{0} {1}' -f $Process.Id, $Process.StartTime.ToUniversalTime().Ticks
+        $child = [Diagnostics.Process]::Start($info)
+        try {
+            if ($child.WaitForExit(250) -and $child.ExitCode -ne 0) {
+                Write-PilotEvent -LogPath $logPath -Event 'icon-unavailable' -ProcessId $Process.Id -Version $package.Version -ExitCode $child.ExitCode
+            }
+        } finally { $child.Dispose() }
+    } catch {
+        Write-PilotEvent -LogPath $logPath -Event 'icon-unavailable' -ProcessId $Process.Id -Version $package.Version -ExitCode $_.Exception.HResult
+    }
 }
 
 function Write-PilotProcessState([string]$StatePath, [Diagnostics.Process]$Process) {
@@ -68,6 +90,7 @@ if ($Action -eq 'Diagnose') {
         PackageVersion = $package.Version
         AppId = $package.AppId
         ExecutableLocated = (Test-Path -LiteralPath $package.Path -PathType Leaf)
+        ExecutionAliasAvailable = [IO.File]::Exists($package.ExecutionAlias)
         ShellSessionId = (Get-Process -Id $PID).SessionId
         VisibleDesktopAppProcesses = @(Get-Process -Name ChatGPT -ErrorAction SilentlyContinue).Count
     }
@@ -97,14 +120,21 @@ try {
     }
 
     if ($Action -eq 'Status') {
-        Get-ProfileStatus -Profile $profile -ExpectedExecutable $package.Path
+        Get-ProfileStatus -Profile $profile -Package $package
         return
     }
 
     $existing = Get-TrackedProcess -StatePath $statePath -ExpectedExecutable $package.Path
-    $startInfo = New-CodexPilotStartInfo -Executable $package.Path -Profile $profile
+    if ($existing -and -not (Test-CodexAppIdentity -Process $existing -AppId $package.AppId)) {
+        Write-PilotEvent -LogPath $logPath -Event 'restart-required' -ProcessId $existing.Id -Version $package.Version
+        throw 'O Business está aberto sem identidade da Store. Guarda o trabalho, usa Ctrl+Q na janela Business e volta a abri-la pelo launcher.'
+    }
+    if (-not [IO.File]::Exists($package.ExecutionAlias)) {
+        throw 'O alias chatgpt-desktop.exe está indisponível. Verifica os aliases de execução de aplicações nas Definições do Windows e a instalação da Store.'
+    }
+    $startInfo = New-CodexPilotStartInfo -Executable $package.ExecutionAlias -Profile $profile
     if ($null -ne $existing) {
-        $activation = Start-CodexPilotProcess -Launch $startInfo
+        $activation = Start-CodexPilotProcess -Launch $startInfo -Package $package
         try {
             if (-not $activation.WaitForExit(8000)) {
                 throw 'O processo de reativação ainda está em execução. Verifica as janelas antes de tentar novamente.'
@@ -113,13 +143,14 @@ try {
                 throw ('O processo de reativação terminou com código {0}.' -f $activation.ExitCode)
             }
             Write-PilotEvent -LogPath $logPath -Event 'existing-profile-activated' -ProcessId $existing.Id -Version $package.Version
+            Start-BusinessIcon -Process $existing
         } finally { $activation.Dispose() }
-        Get-ProfileStatus -Profile $profile -ExpectedExecutable $package.Path
+        Get-ProfileStatus -Profile $profile -Package $package
         return
     }
 
     Write-PilotEvent -LogPath $logPath -Event 'starting' -ProcessId 0 -Version $package.Version
-    try { $launched = Start-CodexPilotProcess -Launch $startInfo }
+    try { $launched = Start-CodexPilotProcess -Launch $startInfo -Package $package }
     catch {
         Write-PilotEvent -LogPath $logPath -Event 'start-failed' -ProcessId 0 -Version $package.Version -ExitCode $_.Exception.HResult
         throw
@@ -131,7 +162,8 @@ try {
             throw ('O processo terminou durante o arranque. Código de saída {0}.' -f $launched.ExitCode)
         }
         Write-PilotEvent -LogPath $logPath -Event 'process-started' -ProcessId $launched.Id -Version $package.Version
-        Get-ProfileStatus -Profile $profile -ExpectedExecutable $package.Path
+        Start-BusinessIcon -Process $launched
+        Get-ProfileStatus -Profile $profile -Package $package
     } finally { $launched.Dispose() }
 } finally {
     if ($lockHeld) { $gate.ReleaseMutex() }

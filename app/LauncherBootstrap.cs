@@ -15,7 +15,8 @@ internal static class LauncherBootstrap
         try
         {
             string root = AppDomain.CurrentDomain.BaseDirectory;
-            string script = Path.Combine(root, "app", "Codex-Launcher.ps1");
+            bool business = args.Length == 1 && args[0] == "--business";
+            string script = Path.Combine(root, "app", business ? "Invoke-CodexPilot.ps1" : "Codex-Launcher.ps1");
             if (!File.Exists(script))
                 throw new FileNotFoundException("Extrai a pasta inteira do ZIP antes de abrir o launcher.");
 
@@ -29,6 +30,8 @@ internal static class LauncherBootstrap
                 runspace.Open();
                 powershell.Runspace = runspace;
                 powershell.AddCommand(script);
+                if (business)
+                    powershell.AddParameter("Action", "Start");
                 if (verifyLayout)
                     powershell.AddParameter("VerifyLayout").AddParameter("RequireNoConsole");
                 if (verifyCatalog)

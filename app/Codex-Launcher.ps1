@@ -80,15 +80,15 @@ $xaml = @'
             </StackPanel>
         </Button>
         <Button x:Name="BusinessButton" Style="{StaticResource ProfileButton}" Margin="0,8,0,0"
-                AutomationProperties.Name="Abrir Business" ToolTip="Alt+C">
+                AutomationProperties.Name="Abrir Business" ToolTip="Alt+B">
             <StackPanel Orientation="Horizontal">
                 <Border Width="37" Height="37" CornerRadius="6" Background="#4C3C28" Margin="0,0,13,0">
-                    <TextBlock Text="C" FontWeight="SemiBold" FontSize="19" Foreground="#FFD99F"
+                    <TextBlock Text="B" FontWeight="SemiBold" FontSize="19" Foreground="#FFD99F"
                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
                 <StackPanel VerticalAlignment="Center">
-                    <AccessText x:Name="BusinessLabel" Text="_CeM Business" FontSize="15" FontWeight="SemiBold"/>
-                    <TextBlock Text="Perfil do piloto" FontSize="12" Foreground="#B0C2D5"/>
+                    <AccessText x:Name="BusinessLabel" Text="_Business" FontSize="15" FontWeight="SemiBold"/>
+                    <TextBlock Text="Conta profissional" FontSize="12" Foreground="#B0C2D5"/>
                 </StackPanel>
             </StackPanel>
         </Button>
@@ -131,7 +131,7 @@ if ($VerifyLayout) {
         }
     }
     if (($script:verifiedRoutes -join ',') -ne 'Plus,Business') { throw 'Os botões não abriram os perfis esperados.' }
-    if ($window.FindName('PlusLabel').Text -ne '_Plus' -or $window.FindName('BusinessLabel').Text -ne '_CeM Business') {
+    if ($window.FindName('PlusLabel').Text -ne '_Plus' -or $window.FindName('BusinessLabel').Text -ne '_Business') {
         throw 'As teclas de acesso dos perfis não foram atribuídas.'
     }
     if ($transfer -isnot [System.Windows.Controls.Button]) { throw 'Falta o botão Copiar chats.' }
